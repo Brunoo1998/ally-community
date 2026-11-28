@@ -42,10 +42,17 @@ function select(parent,label,name,values){
 }
 async function api(route,data,key){
   const headers={'Content-Type':'application/json'};if(key)headers.Authorization='Bearer '+key;
-  const response=await fetch('/api/'+route,data===undefined?{}:{method:'POST',headers,body:JSON.stringify(data)});
-  const result=await response.json().catch(()=>({error:'Servicio temporalmente no disponible.'}));
-  if(!response.ok)throw Error(result.error||'No se pudo completar la operación.');
-  return result;
+  const signal=data===undefined?AbortSignal.timeout(12000):undefined;
+  try{
+    const response=await fetch('/api/'+route,data===undefined?{signal}:{method:'POST',headers,body:JSON.stringify(data)});
+    const result=await response.json();
+    if(!response.ok)throw Error(result.error||'No se pudo completar la operación.');
+    return result;
+  }catch(error){
+    if(signal?.aborted)throw Error('Ally Community tarda demasiado en responder.');
+    if(error instanceof TypeError||error instanceof SyntaxError)throw Error('No se pudo conectar con Ally Community.');
+    throw error;
+  }
 }
 async function attempt(callback){
   const feedback=modal.open?$('#modal-status'):status;
@@ -1187,4 +1194,9 @@ async function init(){
   let prompted=false;try{prompted=sessionStorage.getItem('ally-profile-prompted')==='1';}catch{}
   if(!meta.profile&&!prompted){try{sessionStorage.setItem('ally-profile-prompted','1');}catch{}chooseProfile();}
 }
-void attempt(init);
+void init().then(()=>{
+  status.textContent='';
+}).catch(error=>{
+  status.textContent=error.message+' ';
+  link(status,'Reintentar',location.pathname+location.search).className='ui-button';
+});
