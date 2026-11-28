@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {readFileSync,mkdtempSync,rmSync} from 'node:fs';
 import {DatabaseSync} from 'node:sqlite';
 import {tmpdir} from 'node:os';
@@ -26,7 +27,7 @@ db.exec(readFileSync(new URL('../migrations/0015_chat_media.sql',import.meta.url
 db.exec(readFileSync(new URL('../migrations/0016_profile_avatars.sql',import.meta.url),'utf8'));
 const env={
   TURNSTILE_SITE_KEY:'test-site-key',TURNSTILE_SECRET:'test-secret',
-  RATE_SECRET:'r'.repeat(64),ADMIN_TOKEN:'a'.repeat(64),
+  RECOVERY_SECRET:'c'.repeat(64),RATE_SECRET:'r'.repeat(64),ADMIN_TOKEN:'a'.repeat(64),
   DB:{
     prepare(text){
       return {bind(...args){
@@ -80,7 +81,8 @@ try{
   assert.equal((await req('meta',{cookie:a})).result.profile.role,'admin');
   await req('profile/claim-admin',{cookie:b,key:env.ADMIN_TOKEN,data:{},status:409});
   const anonC=(await req('session',{data:{token:'local-test'},status:201})).cookie.split(';')[0];
-  const recovery=await req('profile/recover',{cookie:anonC,data:{code:pa.result.recovery}});
+  assert.match(pa.result.recovery,/^[0-9]{8}$/);
+  const recovery=await req('profile/recover',{cookie:anonC,data:{code:pa.result.recovery,username:'TestGamer'}});
   assert.equal((await req('meta',{cookie:recovery.cookie.split(';')[0]})).result.profile.username,'TestGamer');
   // Un usuario ya identificado genera en su dispositivo una clave independiente
   // del código de recuperación (que sigue funcionando).
@@ -114,8 +116,19 @@ try{
   assert.equal((await req('meta',{cookie:relinked.cookie.split(';')[0]})).result.profile.role,'admin');
   // El código de recuperación anterior no se modifica al crear la nueva clave.
   const anonF=(await req('session',{data:{token:'local-test'},status:201})).cookie.split(';')[0];
-  const legacyRecovery=await req('profile/recover',{cookie:anonF,data:{code:pa.result.recovery}});
+  const legacyRecovery=await req('profile/recover',{cookie:anonF,data:{code:pa.result.recovery,username:'TestGamer'}});
   assert.equal((await req('meta',{cookie:legacyRecovery.cookie.split(';')[0]})).result.profile.username,'TestGamer');
+
+  // Un código de 64 caracteres emitido antes de la actualización sigue siendo válido.
+  const oldCode='f'.repeat(64);
+  db.prepare('UPDATE profiles SET recovery_hash=? WHERE username=?')
+    .run(createHash('sha256').update(oldCode).digest('hex'),'OtherGamer');
+  const oldFormat=await req('profile/recover',{cookie:anonF,data:{code:oldCode}});
+  assert.equal((await req('meta',{cookie:oldFormat.cookie.split(';')[0]})).result.profile.username,'OtherGamer');
+  const rotated=(await req('profile/rotate',{cookie:b,data:{}})).result.recovery;
+  assert.match(rotated,/^[0-9]{8}$/);
+  await req('profile/recover',{cookie:anonF,data:{code:oldCode},status:400});
+  await req('profile/recover',{cookie:anonF,data:{code:rotated,username:'othergamer'}});
 
   const draft={title:'Ajustes de Cyberpunk',category:4,body:'Prueba de rendimiento <i>literal</i>.',game:'cyberpunk-2077-rog-xbox-ally-x',config:{model:'Xbox ROG Ally X',resolution:'900p',fps:'60 FPS',notes:'No exponer en benchmark'}};
   await req('posts',{data:draft,status:401});

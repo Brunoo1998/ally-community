@@ -426,9 +426,12 @@ function chooseProfile(resume=()=>load()){
 function recoverProfile(resume){
   open('Recupera tu perfil');
   const f=el('form',undefined,content);f.className='stack';
-  const code=input(f,'Código de recuperación','code',{max:64,required:true});code.type='password';code.autocomplete='off';code.minLength=64;code.pattern='[A-Fa-f0-9]{64}';
+  const name=input(f,'Nombre de usuario','username',{max:20});name.autocomplete='username';name.pattern='[A-Za-z0-9_]{3,20}';
+  const code=input(f,'Código de recuperación','code',{max:64,required:true});code.type='password';code.autocomplete='off';code.minLength=8;code.pattern='[0-9]{8}|[A-Fa-f0-9]{64}';
+  el('small','Para los códigos de 8 dígitos, introduce también tu nombre de usuario.',f);
+  code.oninput=()=>{name.required=/^[0-9]{8}$/.test(code.value);};
   const submit=el('button','Recuperar perfil',f);submit.className='primary';
-  f.onsubmit=e=>{e.preventDefault();if(submit.disabled)return;submit.disabled=true;const value=code.value.trim();void attempt(async()=>{try{await verifySession(async()=>{await api('profile/recover',{code:value});await refreshProfile();modal.close();await resume?.();});}finally{submit.disabled=false;}});};
+  f.onsubmit=e=>{e.preventDefault();if(submit.disabled)return;submit.disabled=true;const value=code.value.trim();void attempt(async()=>{try{await verifySession(async()=>{await api('profile/recover',{code:value,username:name.value.trim()});await refreshProfile();modal.close();await resume?.();});}finally{submit.disabled=false;}});};
 }
 function deviceKeyView(key){
   open('Tu clave para otros dispositivos');

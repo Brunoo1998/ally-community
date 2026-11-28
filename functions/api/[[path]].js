@@ -3,6 +3,18 @@ const error=(message,status=400)=>{throw Object.assign(new Error(message),{statu
 const now=()=>Math.floor(Date.now()/1000);
 const token=()=>Array.from(crypto.getRandomValues(new Uint8Array(32)),v=>v.toString(16).padStart(2,'0')).join('');
 const digest=async value=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value))),v=>v.toString(16).padStart(2,'0')).join('');
+function recoveryCode(){
+  const sample=new Uint32Array(1);
+  do{crypto.getRandomValues(sample);}while(sample[0]>=4200000000);
+  return String(sample[0]%100000000).padStart(8,'0');
+}
+async function recoveryDigest(env,username,code){
+  if(!env.RECOVERY_SECRET||env.RECOVERY_SECRET.length<32)error('La recuperación no está disponible temporalmente.',503);
+  const encoder=new TextEncoder();
+  const key=await crypto.subtle.importKey('raw',encoder.encode(env.RECOVERY_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']);
+  const signature=await crypto.subtle.sign('HMAC',key,encoder.encode('recovery:'+username.toLowerCase()+':'+code));
+  return 'v2:'+Array.from(new Uint8Array(signature),byte=>byte.toString(16).padStart(2,'0')).join('');
+}
 const positive=value=>Number.isSafeInteger(Number(value))&&Number(value)>0?Number(value):null;
 const gameId=value=>typeof value==='string'&&/^[a-z0-9][a-z0-9-]{0,149}$/.test(value)?value:null;
 const field=(value,max,min=0)=>{
@@ -612,12 +624,20 @@ async function route(request,env){
     if(id==='recover'){
       if(who.username)error('Cierra tu perfil antes de recuperar otro.',409);
       await throttle('recover:'+owner,6,3600);
-      const code=field(data.code,64,64).toLowerCase();
-      if(!/^[a-f0-9]{64}$/.test(code))error('Código de recuperación incorrecto.',400);
-      const profile=await first("SELECT owner FROM profiles WHERE recovery_hash=? AND username<>'Ally' COLLATE NOCASE",await digest(code));
-      if(!profile)error('Código de recuperación incorrecto.',400);
+      const code=field(data.code,64,8).toLowerCase();
+      const short=/^[0-9]{8}$/.test(code);
+      if(!short&&!/^[a-f0-9]{64}$/.test(code))error('Código de recuperación incorrecto.',400);
+      let lookup=await digest(code);
+      let username=null;
+      if(short){
+        username=field(data.username,20,3).toLowerCase();
+        if(!/^[a-z0-9_]{3,20}$/.test(username))error('Usuario o código de recuperación incorrectos.',400);
+        lookup=await recoveryDigest(env,username,code);
+        await throttle('recovery-account:'+username,5,86400);
+      }
       const key=token();
-      await run('INSERT INTO profile_devices(id,owner,expires) VALUES(?,?,?)',await digest(key),profile.owner,timestamp+15552000);
+      const profile=await first("INSERT INTO profile_devices(id,owner,expires) SELECT ?,p.owner,? FROM profiles p JOIN sessions s ON s.id=p.owner WHERE p.recovery_hash=? AND p.username<>'Ally' COLLATE NOCASE AND (? IS NULL OR p.username=?) AND s.blocked_until<=? RETURNING owner",await digest(key),timestamp+15552000,lookup,username,username,timestamp);
+      if(!profile)error('Usuario o código de recuperación incorrectos.',400);
       return json({ok:true},200,{'Set-Cookie':sessionCookie(key)});
     }
     if(id==='logout'){
@@ -627,8 +647,8 @@ async function route(request,env){
     if(id==='rotate'){
       if(!who.username)error('No tienes perfil.',401);
       await throttle('rotate:'+owner,3,3600);
-      const code=token();
-      await run('UPDATE profiles SET recovery_hash=? WHERE owner=?',await digest(code),owner);
+      const code=recoveryCode();
+      await run('UPDATE profiles SET recovery_hash=? WHERE owner=?',await recoveryDigest(env,who.username,code),owner);
       return json({recovery:code});
     }
     if(id==='claim-admin'){
@@ -645,8 +665,8 @@ async function route(request,env){
     const username=field(data.username,20,3);
     if(!/^[a-zA-Z0-9_]{3,20}$/.test(username))error('Usa de 3 a 20 letras, números o guiones bajos.');
     if(/^(admin|administrador|moderador|moderation|moderator|staff|ally|allylab|allycommunity|soporte|support|official|oficial)([0-9_]*$)/i.test(username))error('Nombre reservado. Elige otro.');
-    const code=token(),key=token();
-    const recoveryHash=await digest(code),deviceHash=await digest(key);
+    const code=recoveryCode(),key=token();
+    const recoveryHash=await recoveryDigest(env,username,code),deviceHash=await digest(key);
     await db.batch([sql('INSERT INTO profiles(owner,username,recovery_hash,created) VALUES(?,?,?,?)',owner,username,recoveryHash,timestamp),sql('INSERT INTO profile_devices(id,owner,expires) VALUES(?,?,?)',deviceHash,owner,timestamp+15552000)]);
     return json({profile:{username,created:timestamp,role:'member'},recovery:code},201,{'Set-Cookie':sessionCookie(key)});
   }
