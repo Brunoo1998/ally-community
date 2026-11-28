@@ -8,6 +8,16 @@ const sitemapHeaders = {
 
 export async function onRequest({ request, env, next }) {
   const url = new URL(request.url);
+
+  if (url.hostname === 'ally-community.pages.dev' && url.pathname === '/' &&
+      ['GET', 'HEAD'].includes(request.method)) {
+    const destination = new URL('https://ally-community-prueba-acceso.brunoceuta1998.workers.dev/');
+    destination.search = url.search;
+    return new Response(null, {
+      status: 307,
+      headers: { Location: destination.href, 'Cache-Control': 'no-store' },
+    });
+  }
   if (!['GET', 'HEAD'].includes(request.method)) return next();
 
   if (url.pathname === '/sitemap.xml') {
