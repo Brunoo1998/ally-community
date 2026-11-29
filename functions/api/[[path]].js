@@ -489,7 +489,7 @@ async function route(request,env){
       return json({username:friend.username,rows:visible,recent,more,canSend:friend.blocked_until<=timestamp});
     }
     if(method!=='POST')error('Ruta no encontrada.',404);
-    const data=await body(request,action==='send'?240000:24576);
+    const data=await body(request,24576);
     if(action==='read'){
       const ids=Array.isArray(data.ids)?data.ids:[];
       if(!ids.length||ids.length>40||ids.some(value=>!positive(value)))error('Mensaje no válido.');
@@ -509,9 +509,8 @@ async function route(request,env){
       else await run('INSERT INTO private_message_reactions(message,owner,emoji) VALUES(?,?,?) ON CONFLICT(message,owner) DO UPDATE SET emoji=excluded.emoji',message,owner,data.emoji);
       return json({ok:true});
     }
-    const photo=data.photo==null?null:data.photo;
-    if(photo!==null)imageBytes(photo);
-    const message=field(data.body||'',2000,photo===null?1:0)||'[Imagen]';
+    if(data.photo!=null)error('No se pueden adjuntar fotos en el chat privado.');
+    const message=field(data.body||'',2000,1);
     const reply=data.replyTo==null?null:positive(data.replyTo);
     if(data.replyTo!=null&&!reply)error('Respuesta no válida.');
     const quoted=reply?await first('SELECT substr(body,1,160) AS body FROM private_messages WHERE id=? AND friendship=? AND created>=?',reply,chatId,cutoff):null;
@@ -519,8 +518,8 @@ async function route(request,env){
     await throttle('chat-minute:'+owner,20,60);
     await throttle('chat-hour:'+owner,100,3600);
     if(Math.random()<.1)await cleanSocial();
-    const row=await first('INSERT INTO private_messages(friendship,sender,body,created,reply_to,photo) VALUES(?,?,?,?,?,?) RETURNING id',chatId,owner,message,timestamp,reply,photo);
-    return json({id:row.id,created:timestamp,body:message,reply_to:reply,reply_body:quoted?.body||null,hasPhoto:photo!==null,read:0,reactions:[]},201);
+    const row=await first('INSERT INTO private_messages(friendship,sender,body,created,reply_to) VALUES(?,?,?,?,?) RETURNING id',chatId,owner,message,timestamp,reply);
+    return json({id:row.id,created:timestamp,body:message,reply_to:reply,reply_body:quoted?.body||null,hasPhoto:false,read:0,reactions:[]},201);
   }
   if(resource==='presence'&&method==='POST'){
     const data=await body(request,12000);

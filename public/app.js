@@ -75,10 +75,10 @@ function makeSticker(parent,id,compact=false){
   const caption=el('span',label,wrap);caption.className='sticker-caption';caption.setAttribute('aria-hidden','true');
   return wrap;
 }
-function stickerPicker(form,body){
+function stickerPicker(form,body,{allowPhotos=true}={}){
   const picker=el('details',undefined,form);picker.className='sticker-picker';
   el('summary','😄 Stickers de Ally',picker);
-  el('small','Elige un sticker para añadirlo al mensaje. Puedes combinarlo con texto y fotos.',picker);
+  el('small',allowPhotos?'Elige un sticker para añadirlo al mensaje. Puedes combinarlo con texto y fotos.':'Elige un sticker para añadirlo al mensaje.',picker);
   const grid=el('div',undefined,picker);grid.className='sticker-options';
   for(const [id,[label]] of Object.entries(stickerPack)){
     const choose=button(grid,undefined,()=>{
@@ -277,16 +277,14 @@ async function openChat(id,username){
   const older=button(view,'Cargar mensajes anteriores',()=>fetchRows('older'));older.hidden=true;
   const log=el('div',undefined,view);log.className='chat-log';log.setAttribute('role','log');log.setAttribute('aria-label','Mensajes de la conversación');log.tabIndex=0;
   const f=el('form',undefined,view);f.className='chat-compose';
-  const message=input(f,'Mensaje','body',{max:2000,multiline:true});message.rows=2;message.placeholder='Escribe un mensaje…';
   let replyTo=null;
   const replyBox=el('div',undefined,f);replyBox.className='chat-reply-preview';replyBox.hidden=true;
   const replyText=el('span','',replyBox);
-  button(replyBox,'Cancelar respuesta',()=>{replyTo=null;replyBox.hidden=true;});
-  stickerPicker(f,message);
-  const photoLabel=el('label','Adjuntar imagen (opcional)',f);
-  const photoInput=el('input',undefined,photoLabel);photoInput.type='file';photoInput.accept='image/jpeg,image/png,image/webp';
-  el('small','Una imagen comprimida por mensaje; caduca junto con el chat.',f);
-  const send=el('button','Enviar',f);send.className='primary';send.disabled=true;
+  button(replyBox,'Cancelar respuesta',()=>{replyTo=null;replyBox.hidden=true;message.focus();});
+  const composerRow=el('div',undefined,f);composerRow.className='chat-compose-row';
+  const message=input(composerRow,'Mensaje','body',{max:2000,multiline:true});message.rows=2;message.placeholder='Escribe un mensaje…';
+  const send=el('button','Enviar',composerRow);send.type='submit';send.className='primary';send.disabled=true;
+  stickerPicker(f,message,{allowPhotos:false});
   const hint=el('small','',view);hint.className='social-hint';
   let low=0,high=0,busy=false,sending=false,reading=false;
   const seen=new Set();
@@ -365,14 +363,12 @@ async function openChat(id,username){
     e.preventDefault();
     if(send.disabled||sending)return;
     sending=true;send.disabled=true;
-    const body=message.value.trim(),file=photoInput.files?.[0]||null,quoted=replyTo;
+    const body=message.value.trim(),quoted=replyTo;
     void attempt(async()=>{
       try{
-        if(!body&&!file)throw Error('Escribe un mensaje o adjunta una imagen.');
-        const photo=file?await encodePhoto(await compressPhoto(file)):null;
-        const row=await api('chat/'+id+'/send',{body,photo,replyTo:quoted?.id||null});
+        if(!body)throw Error('Escribe un mensaje.');
+        const row=await api('chat/'+id+'/send',{body,replyTo:quoted?.id||null});
         if(message.value.trim()===body)message.value='';
-        if(photoInput.files?.[0]===file)photoInput.value='';
         if(replyTo===quoted){replyTo=null;replyBox.hidden=true;}
         if(activeView(view)){
           showMessage({...row,own:true});

@@ -433,11 +433,13 @@ try{
   const reacted=(await req('chat/'+incoming.id,{cookie:a})).result.rows.find(r=>r.id===sent);
   assert.deepEqual(reacted.reactions,[{emoji:'👍',total:1,own:false}]);
   await req('chat/'+incoming.id+'/react',{cookie:b,data:{message:sent,emoji:null}});
-  const media=(await req('chat/'+incoming.id+'/send',{cookie:b,data:{body:'[sticker:gaming]',photo,replyTo:sent},status:201})).result;
-  assert.equal(media.hasPhoto,true);assert.equal(media.reply_to,sent);
-  const privateImage=await onRequest({request:new Request('https://community.test/api/chat/'+incoming.id+'/photo?message='+media.id,{headers:{Cookie:a}}),env});
-  assert.equal(privateImage.status,200);assert.equal(privateImage.headers.get('Content-Type'),'image/webp');
-  await req('chat/'+incoming.id+'/photo?message='+media.id,{cookie:thirdCookie,status:404});
+  await req('chat/'+incoming.id+'/send',{cookie:b,data:{body:'[sticker:gaming]',photo,replyTo:sent},status:400});
+  await req('chat/'+incoming.id+'/send',{cookie:b,data:{body:'',photo},status:400});
+  await req('chat/'+incoming.id+'/send',{cookie:b,data:{body:'   '},status:400});
+  const sticker=(await req('chat/'+incoming.id+'/send',{cookie:b,data:{body:'[sticker:gaming]',replyTo:sent},status:201})).result;
+  assert.equal(sticker.hasPhoto,false);assert.equal(sticker.reply_to,sent);
+  await req('chat/'+incoming.id+'/photo?message='+sticker.id,{cookie:a,status:404});
+  await req('chat/'+incoming.id+'/photo?message='+sticker.id,{cookie:thirdCookie,status:404});
   await req('chat/'+incoming.id+'/send',{cookie:b,data:{body:'Respuesta inválida',replyTo:999999},status:404});
   await req('friends/privacy',{cookie:a,data:{enabled:true},status:400});
   await req('presence/preference',{cookie:a,data:{enabled:true}});
