@@ -125,8 +125,15 @@ try{
     .run(createHash('sha256').update(oldCode).digest('hex'),'OtherGamer');
   const oldFormat=await req('profile/recover',{cookie:anonF,data:{code:oldCode}});
   assert.equal((await req('meta',{cookie:oldFormat.cookie.split(';')[0]})).result.profile.username,'OtherGamer');
-  const rotated=(await req('profile/rotate',{cookie:b,data:{}})).result.recovery;
-  assert.match(rotated,/^[0-9]{8}$/);
+  // Los usuarios eligen el nuevo código; no se genera otro al rotarlo.
+  await req('profile/rotate',{cookie:anonF,data:{code:'03958172',confirmCode:'03958172'},status:401});
+  await req('profile/rotate',{cookie:b,data:{},status:400});
+  for(const code of ['12345678','11111111','12121212','12341234','1234567','abcdefgh','123456789'])
+    await req('profile/rotate',{cookie:b,data:{code,confirmCode:code},status:400});
+  await req('profile/rotate',{cookie:b,data:{code:'03958172',confirmCode:'03958173'},status:400});
+  const rotated=(await req('profile/rotate',{cookie:b,data:{code:'03958172',confirmCode:'03958172'}})).result.recovery;
+  assert.equal(rotated,'03958172');
+  await req('profile/rotate',{cookie:b,data:{code:rotated,confirmCode:rotated},status:400});
   await req('profile/recover',{cookie:anonF,data:{code:oldCode},status:400});
   await req('profile/recover',{cookie:anonF,data:{code:rotated,username:'othergamer'}});
 
