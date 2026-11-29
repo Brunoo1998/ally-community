@@ -62,6 +62,33 @@ function list(parent,rows,kind){
 async function load(){
   const data=await api();
   panel.hidden=false;panel.replaceChildren();
+  const analytics=group(panel,'Ally Analytics · Visitas privadas');
+  analytics.open=true;analytics.className='ally-analytics';
+  make(analytics,'p','Entradas aproximadas por sesión de pestaña. Sin identificadores, cookies de seguimiento ni IP almacenada. Horario: España peninsular.');
+  const analyticsContent=make(analytics,'div');
+  async function loadAnalytics(){
+    const data=await api('/analytics');
+    analyticsContent.replaceChildren();
+    const totals=Object.fromEntries(data.totals.map(row=>[row.site,row]));
+    const number=n=>Number(n||0).toLocaleString('es-ES');
+    const cards=make(analyticsContent,'div');cards.className='analytics-cards';
+    for(const [site,label] of [['lab','Ally Lab'],['community','Ally Community']]){
+      const box=make(cards,'article');box.className='side-panel analytics-card';
+      make(box,'h3',label);make(box,'strong',number(totals[site]?.today));make(box,'p','Visitas hoy');
+      for(const [k,l] of [['yesterday','Ayer'],['week','Esta semana'],['month','Este mes'],['total','Total histórico']])make(box,'p',l+': '+number(totals[site]?.[k]));
+    }
+    make(analyticsContent,'p','Total combinado: '+number((totals.lab?.total||0)+(totals.community?.total||0)));
+    const history=group(analyticsContent,'Historial diario · últimos 30 días');
+    const table=make(history,'table');table.className='analytics-table';
+    const head=make(make(table,'thead'),'tr');for(const label of ['Fecha','Ally Lab','Ally Community'])make(head,'th',label);
+    const body=make(table,'tbody'), rows=new Map(data.daily.map(r=>[r.day+'|'+r.site,r.visits]));
+    for(let i=0;i<30;i++){
+      const d=new Date(data.today+'T00:00:00Z');d.setUTCDate(d.getUTCDate()-i);const day=d.toISOString().slice(0,10);
+      const row=make(body,'tr');make(row,'td',day.split('-').reverse().join('/'));make(row,'td',number(rows.get(day+'|lab')));make(row,'td',number(rows.get(day+'|community')));
+    }
+  }
+  button(analytics,'Actualizar visitas',loadAnalytics);
+  try{await loadAnalytics();}catch{make(analyticsContent,'p','Estadísticas temporalmente no disponibles.');}
   const settings=data.settings[0];
   const readonly=input(panel,'Solo lectura',settings.readonly,'checkbox');
   const stop=input(panel,'Pausar publicaciones nuevas',settings.stop_posts,'checkbox');
