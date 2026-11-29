@@ -1,4 +1,5 @@
 let key;
+const authHeaders=()=>key?{Authorization:'Bearer '+key}:{};
 const panel=document.querySelector('#panel'), status=document.querySelector('#status'), login=document.querySelector('#login');
 function make(parent,tag,text){
   const node=document.createElement(tag);node.textContent=text||'';parent.append(node);return node;
@@ -9,11 +10,14 @@ function input(parent,label,value,type='text'){
   return node;
 }
 async function api(path='',data){
-  const headers={Authorization:'Bearer '+key};
+  const headers=authHeaders();
   if(data!==undefined)headers['Content-Type']='application/json';
   const response=await fetch('/api/admin'+path,{headers,...(data===undefined?{}:{method:'POST',body:JSON.stringify(data)})});
   const result=await response.json();
-  if(!response.ok)throw Error(result.error);
+  if(!response.ok){
+    if(response.status===401){key=undefined;panel.hidden=true;panel.replaceChildren();login.hidden=false;}
+    throw Object.assign(Error(result.error||'No se pudo completar la solicitud.'),{status:response.status});
+  }
   return result;
 }
 async function attempt(fn){
@@ -42,7 +46,7 @@ function list(parent,rows,kind){
     if(item.photoCount)button(box,'Ver fotos ('+item.photoCount+')',async()=>{
       const gallery=make(box,'div');gallery.className='photo-gallery';
       for(let i=0;i<item.photoCount;i++){
-        const response=await fetch('/api/photos/'+kind+'/'+item.id+'?index='+i,{headers:{Authorization:'Bearer '+key}});
+        const response=await fetch('/api/photos/'+kind+'/'+item.id+'?moderation=1&index='+i,{headers:authHeaders()});
         if(!response.ok)throw Error('No se pudo cargar la foto.');
         const url=URL.createObjectURL(await response.blob()),img=make(gallery,'img');img.alt='Foto adjunta '+(i+1);img.onload=img.onerror=()=>URL.revokeObjectURL(url);img.src=url;
       }
@@ -61,7 +65,8 @@ function list(parent,rows,kind){
 }
 async function load(){
   const data=await api();
-  panel.hidden=false;panel.replaceChildren();
+  login.hidden=true;panel.hidden=false;panel.replaceChildren();
+  make(panel,'p',key?'Acceso mediante clave privada.':'Sesión de administrador activa.');
   const analytics=group(panel,'Ally Analytics · Visitas privadas');
   analytics.open=true;analytics.className='ally-analytics';
   make(analytics,'p','Entradas aproximadas por sesión de pestaña. Sin identificadores, cookies de seguimiento ni IP almacenada. Horario: España peninsular.');
@@ -115,7 +120,7 @@ async function load(){
     for(const row of data.rows){
       const box=make(results,'article');make(box,'p','@'+row.username+' · '+row.status);
       button(box,'Ver foto',async()=>{
-        const response=await fetch('/api/admin/avatar-photo?username='+encodeURIComponent(row.username),{headers:{Authorization:'Bearer '+key}});
+        const response=await fetch('/api/admin/avatar-photo?username='+encodeURIComponent(row.username),{headers:authHeaders()});
         if(!response.ok)throw Error('Avatar no disponible.');
         const url=URL.createObjectURL(await response.blob()),img=make(box,'img');img.className='member-custom-avatar';img.alt='Avatar de '+row.username;img.onload=img.onerror=()=>URL.revokeObjectURL(url);img.src=url;
       });
@@ -158,3 +163,10 @@ login.onsubmit=event=>{
   login.reset();
   void attempt(load);
 };
+// Revalidate the authenticated session on every panel visit; never store the key.
+void (async()=>{
+  status.textContent='Comprobando sesión de administrador…';
+  try{await load();status.textContent='';}
+  catch(error){login.hidden=false;status.textContent=error.status===401?'Accede a tu perfil de administrador en el foro o usa la clave de emergencia.':error.message;}
+})();
+window.addEventListener('pageshow',event=>{if(event.persisted){key=undefined;panel.hidden=true;panel.replaceChildren();void attempt(load);}});

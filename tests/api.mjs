@@ -5,6 +5,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {onRequest} from '../functions/api/[[path]].js';
+import {onRequest as analyticsRequest} from '../functions/api/admin/analytics.js';
 
 const dir=mkdtempSync(join(tmpdir(),'ally-community-'));
 const filename=join(dir,'test.sqlite');
@@ -80,6 +81,25 @@ try{
   await req('profile/claim-admin',{cookie:a,key:env.ADMIN_TOKEN,data:{}});
   assert.equal((await req('meta',{cookie:a})).result.profile.role,'admin');
   await req('profile/claim-admin',{cookie:b,key:env.ADMIN_TOKEN,data:{},status:409});
+  // Admin role alone in a browser is not enough: a valid server-side device is required.
+  await req('admin',{cookie:a});
+  await req('admin',{cookie:b,status:401});
+  await req('admin',{cookie:anon,status:401});
+  await req('admin',{cookie:a,key:'wrong',status:401});
+  await req('admin/settings',{cookie:a,data:{readonly:false,stop_posts:false,review:false}});
+  await req('admin/settings',{cookie:a,data:{readonly:true},origin:'https://outside.test',status:403});
+  const adminDeviceHash=createHash('sha256').update(a.split('=')[1]).digest('hex');
+  const adminDeviceExpiry=db.prepare('SELECT expires FROM profile_devices WHERE id=?').get(adminDeviceHash).expires;
+  db.prepare('UPDATE profile_devices SET expires=0 WHERE id=?').run(adminDeviceHash);
+  await req('admin',{cookie:a,status:401});
+  db.prepare('UPDATE profile_devices SET expires=? WHERE id=?').run(adminDeviceExpiry,adminDeviceHash);
+  db.exec("CREATE TABLE daily_visits(site TEXT,day TEXT,visits INTEGER,PRIMARY KEY(site,day))");
+  for(const [cookie,status] of [[a,200],[b,401],[anon,401],[undefined,401]]){
+    const headers=cookie?{Cookie:cookie}:{};
+    const response=await analyticsRequest({request:new Request('https://community.test/api/admin/analytics',{headers}),env:{...env,ALLY_ANALYTICS:env.DB}});
+    assert.equal(response.status,status);
+  }
+  db.exec('DROP TABLE daily_visits');
   const anonC=(await req('session',{data:{token:'local-test'},status:201})).cookie.split(';')[0];
   assert.match(pa.result.recovery,/^[0-9]{8}$/);
   const recovery=await req('profile/recover',{cookie:anonC,data:{code:pa.result.recovery,username:'TestGamer'}});

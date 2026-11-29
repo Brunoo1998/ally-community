@@ -1,3 +1,4 @@
+import {isAdminDevice} from '../lib/admin-session.js';
 const json=(data,status=200,headers={})=>Response.json(data,{status,headers:{'Cache-Control':'no-store','X-Content-Type-Options':'nosniff',...headers}});
 const error=(message,status=400)=>{throw Object.assign(new Error(message),{status});};
 const now=()=>Math.floor(Date.now()/1000);
@@ -136,6 +137,10 @@ async function route(request,env){
   const owner=device?(device.expires>timestamp?device.owner:null):credential;
   const who=owner?await first('SELECT s.id,s.blocked_until,s.expires,p.username,p.created,p.role FROM sessions s LEFT JOIN profiles p ON p.owner=s.id WHERE s.id=? AND (?=1 OR (s.expires>? AND p.owner IS NULL))',owner,device?1:0,timestamp):null;
   const sessionCookie=key=>'__Host-ally_session='+key+'; Path=/; Max-Age=15552000; Secure; HttpOnly; SameSite=Lax';
+  const requirePanelAdmin=async()=>{
+    if(request.headers.has('Authorization'))return admin(request,env);
+    if(!isAdminDevice(who,device,timestamp))error('Acceso reservado al administrador. Accede a tu perfil o utiliza la clave privada.',401);
+  };
   const publicProfile=who=>who?.username?{username:who.username,created:who.created,role:who.role}:null;
   const presencePreference=async()=>who?.username?(await first('SELECT enabled FROM presence_preferences WHERE owner=?',owner))?.enabled??null:null;
   const throttle=async(key,max,window)=>{
@@ -272,8 +277,8 @@ async function route(request,env){
   if(resource==='photos'&&method==='GET'){
     const target=positive(action), index=Number(query.get('index')||0);
     if(!['post','comment'].includes(id)||!target||!Number.isInteger(index)||index<0||index>=3)error('Imagen no disponible.',404);
-    const isAdmin=!!request.headers.get('Authorization');
-    if(isAdmin)await admin(request,env);
+    const isAdmin=request.headers.has('Authorization')||query.get('moderation')==='1';
+    if(isAdmin)await requirePanelAdmin();
     const allowed=id==='post'?
       "SELECT p.photos FROM posts p JOIN categories k ON k.id=p.category WHERE p.id=? AND p.status<>'deleted' AND (?=1 OR (k.hidden=0 AND (p.status='public' OR (p.owner=? AND p.status='pending'))))":
       "SELECT c.photos FROM comments c JOIN posts p ON p.id=c.post JOIN categories k ON k.id=p.category WHERE c.id=? AND c.status<>'deleted' AND p.status<>'deleted' AND (?=1 OR (k.hidden=0 AND p.status='public' AND (c.status='public' OR (c.owner=? AND c.status='pending'))))";
@@ -283,7 +288,7 @@ async function route(request,env){
     return new Response(imageBytes(value),{headers:{'Content-Type':'image/webp','Cache-Control':'no-store','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'Content-Disposition':'inline; filename="imagen.webp"'}});
   }
   if(resource==='admin'){
-    await admin(request,env);
+    await requirePanelAdmin();
     if(method==='GET'){
       if(id==='avatars'){
         const name=(query.get('username')||'').trim();
