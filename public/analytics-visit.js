@@ -1,4 +1,4 @@
-// One anonymous entry per browser tab session; no identifier or cookie.
+// One aggregate entry per tab; existing authentication is used only to exclude administrators.
 (() => {
   if (window.top !== window.self || !['ally-lab.pages.dev','ally-community.pages.dev','ally-community-foro.pages.dev'].includes(location.hostname)) return;
   const marker = 'ally-analytics-counted-v1';
@@ -12,7 +12,7 @@
     }
     pending = true;
     try {
-      const result = await fetch('/api/analytics-visit', {method:'POST', credentials:'omit', referrerPolicy:'no-referrer', cache:'no-store', keepalive:true});
+      const result = await fetch('/api/analytics-visit', {method:'POST', credentials:'same-origin', referrerPolicy:'no-referrer', cache:'no-store', keepalive:true});
       if (result.ok) { try { sessionStorage.setItem(marker,'1'); } catch {} }
     } catch {} finally { pending = false; }
   }
