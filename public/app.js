@@ -399,12 +399,33 @@ function updateProfile(){
   presenceEpoch++;showPresenceChoice();schedulePresence();
 }
 async function refreshProfile(){meta=await api('meta');updateProfile();}
-function recoveryView(code,resume){
+function recoveryView(code,resume,allowCustomize=false){
   open('Guarda tu código de recuperación');
   el('p','Este código permite recuperar tu nombre y tus aportaciones en otro navegador o dispositivo. Guárdalo en privado: quien lo tenga podrá acceder a tu perfil.',content);
   const field=el('textarea',undefined,content);field.value=code;field.readOnly=true;field.rows=3;field.setAttribute('aria-label','Código de recuperación');
   button(content,'Copiar código',async()=>{if(navigator.clipboard?.writeText)await navigator.clipboard.writeText(code);else{field.focus();field.select();throw Error('Copia el código seleccionado manualmente.');}$('#modal-status').textContent='Código copiado.';});
   button(content,'He guardado el código',async()=>{modal.close();await resume?.();}).className='primary';
+  if(allowCustomize)button(content,'Elegir mi propio código',()=>changeRecoveryCode(resume,()=>recoveryView(code,resume,true)));
+}
+function changeRecoveryCode(resume=()=>showProfile(),cancel=()=>showProfile()){
+  open('Cambiar código de recuperación');
+  el('p','Elige tu propio código de 8 dígitos. El anterior dejará de funcionar al guardar el nuevo; tus sesiones actuales seguirán abiertas.',content);
+  const f=el('form',undefined,content);f.className='stack';
+  const code=input(f,'Nuevo código de recuperación','code',{max:8,required:true});
+  const confirmCode=input(f,'Repite el nuevo código','confirmCode',{max:8,required:true});
+  for(const field of [code,confirmCode]){
+    field.type='password';field.inputMode='numeric';field.autocomplete='new-password';field.minLength=8;field.pattern='[0-9]{8}';
+  }
+  el('small','Exactamente 8 números (0–9). Evita fechas personales, números repetidos y secuencias fáciles de adivinar.',f);
+  const reveal=button(f,'Mostrar códigos',()=>{const show=code.type==='password';for(const field of [code,confirmCode])field.type=show?'text':'password';reveal.textContent=show?'Ocultar códigos':'Mostrar códigos';});
+  const submit=el('button','Guardar mi código',f);submit.className='primary';
+  f.onsubmit=e=>{e.preventDefault();if(submit.disabled)return;
+    if(code.value!==confirmCode.value){$('#modal-status').textContent='Los códigos no coinciden.';return;}
+    if(!confirm('El código anterior dejará de funcionar. ¿Guardar el nuevo?'))return;
+    submit.disabled=true;
+    void attempt(async()=>{try{const r=await api('profile/rotate',{code:code.value,confirmCode:confirmCode.value});code.value='';confirmCode.value='';recoveryView(r.recovery,resume);}finally{submit.disabled=false;}});
+  };
+  button(content,'Cancelar',cancel);
 }
 function chooseProfile(resume=()=>load()){
   open('¡Bienvenido a Ally Community!');
@@ -414,7 +435,7 @@ function chooseProfile(resume=()=>load()){
   el('small','De 3 a 20 letras, números o guiones bajos. El nombre será público.',f);
   const submit=el('button','Reservar mi nombre',f);submit.className='primary';
   f.onsubmit=e=>{e.preventDefault();if(submit.disabled)return;submit.disabled=true;
-    void attempt(async()=>{try{const username=name.value;await verifySession(async()=>{const result=await api('profile',{username});await refreshProfile();recoveryView(result.recovery,resume);});}finally{submit.disabled=false;}});};
+    void attempt(async()=>{try{const username=name.value;await verifySession(async()=>{const result=await api('profile',{username});await refreshProfile();recoveryView(result.recovery,resume,true);});}finally{submit.disabled=false;}});};
   button(content,'Ya tengo cuenta · Acceder desde otro dispositivo',()=>accessProfile(resume)).className='primary';
   button(content,'Usar código de recuperación',()=>recoverProfile(resume));
   button(content,'Solo quiero leer',()=>modal.close());
@@ -542,7 +563,9 @@ async function showProfile(){
     deviceKeyView(result.key);
   }).className='primary';
   el('small','La clave se muestra solo una vez. No se guarda en claro en la base de datos.',content);
-  button(content,'Generar nuevo código de recuperación',async()=>{if(!confirm('El código anterior dejará de funcionar. ¿Continuar?'))return;const r=await api('profile/rotate',{});recoveryView(r.recovery);});
+  el('h3','Código de recuperación',content);
+  el('p','Puedes elegir un código personal de 8 dígitos para recuperar tu cuenta. Guárdalo de forma privada.',content);
+  button(content,'Cambiar código de recuperación',()=>changeRecoveryCode()).className='primary';
   if(data.profile.role==='admin')link(content,'Abrir panel de moderación','/admin.html');
   else button(content,'Identificarme como administrador',()=>{
     open('Acceso reservado al administrador');
