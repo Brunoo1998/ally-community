@@ -8,6 +8,14 @@ function recoveryCode(){
   do{crypto.getRandomValues(sample);}while(sample[0]>=4200000000);
   return String(sample[0]%100000000).padStart(8,'0');
 }
+function validatePersonalRecoveryCode(code){
+  if(typeof code!=='string'||!/^[0-9]{8}$/.test(code))error('El código debe contener exactamente 8 dígitos.');
+  if(/^(\d)\1{7}$/.test(code)||/^(\d{2})\1{3}$/.test(code)||/^(\d{4})\1$/.test(code)||
+     '01234567890123456'.includes(code)||'98765432109876543'.includes(code)||
+     ['12344321','11223344','87655678','12121212','12345678','87654321'].includes(code))
+    error('Elige un código menos predecible. Evita repeticiones y secuencias.');
+  return code;
+}
 async function recoveryDigest(env,username,code){
   if(!env.RECOVERY_SECRET||env.RECOVERY_SECRET.length<32)error('La recuperación no está disponible temporalmente.',503);
   const encoder=new TextEncoder();
@@ -645,9 +653,13 @@ async function route(request,env){
     }
     if(id==='rotate'){
       if(!who.username)error('No tienes perfil.',401);
+      const code=validatePersonalRecoveryCode(data.code);
+      if(code!==data.confirmCode)error('Los códigos no coinciden.');
       await throttle('rotate:'+owner,3,3600);
-      const code=recoveryCode();
-      await run('UPDATE profiles SET recovery_hash=? WHERE owner=?',await recoveryDigest(env,who.username,code),owner);
+      const hash=await recoveryDigest(env,who.username,code);
+      const existing=await first('SELECT recovery_hash FROM profiles WHERE owner=?',owner);
+      if(existing?.recovery_hash===hash)error('Elige un código distinto al actual.');
+      await run('UPDATE profiles SET recovery_hash=? WHERE owner=?',hash,owner);
       return json({recovery:code});
     }
     if(id==='claim-admin'){
