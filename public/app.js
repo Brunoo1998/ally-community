@@ -716,6 +716,29 @@ function editor({post,debate=false,shared=false,comment,replyTo}={}){
     });
   };
 }
+async function sharePost(item){
+  const url=new URL('/','https://ally-community.pages.dev/');
+  url.searchParams.set('post',String(item.id));
+  const shareUrl=url.href,title=String(item.title||'Publicación de Ally Community');
+  if(typeof navigator.share==='function'){
+    try{await navigator.share({title,text:title+' · Ally Community',url:shareUrl});return;}
+    catch(error){if(error?.name==='AbortError')return;}
+  }
+  open('Compartir publicación');
+  el('p',title,content);
+  const field=input(content,'Enlace directo','share-url',{value:shareUrl});
+  field.readOnly=true;
+  field.addEventListener('focus',()=>field.select());
+  const choices=el('div',undefined,content);choices.className='actions';
+  button(choices,'Copiar enlace',async()=>{
+    try{await navigator.clipboard.writeText(shareUrl);$('#modal-status').textContent='Enlace copiado.';}
+    catch{field.focus();field.select();$('#modal-status').textContent='Selecciona y copia el enlace manualmente.';}
+  });
+  const message=encodeURIComponent(title+' · Ally Community\n'+shareUrl);
+  const whatsapp=link(choices,'WhatsApp','https://wa.me/?text='+message);
+  const telegram=link(choices,'Telegram','https://t.me/share/url?url='+encodeURIComponent(shareUrl)+'&text='+encodeURIComponent(title));
+  for(const a of [whatsapp,telegram]){a.className='ui-button';a.target='_blank';a.rel='noopener noreferrer';}
+}
 function votes(parent,item,kind){
   const bar=el('div',undefined,parent);bar.className='reaction-bar';
   bar.setAttribute('role','group');
@@ -729,6 +752,12 @@ function votes(parent,item,kind){
   const dislike=button(bar,undefined,()=>change(-1));dislike.className='reaction-button reaction-dislike';
   const down=el('span','👎',dislike);down.className='reaction-icon';down.setAttribute('aria-hidden','true');
   el('span','No me gusta',dislike);
+  if(kind==='post'){
+    const share=button(bar,undefined,()=>sharePost(item));share.className='reaction-button';
+    const icon=el('span','↗',share);icon.className='reaction-icon';icon.setAttribute('aria-hidden','true');
+    el('span','Compartir',share);
+    share.setAttribute('aria-label','Compartir publicación: '+item.title);
+  }
   const score=el('small',undefined,bar);score.className='reaction-score';
   function update(){
     count.textContent=String(item.likes);
