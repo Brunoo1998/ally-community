@@ -30,7 +30,10 @@ const field=(value,max,min=0)=>{
   if(typeof value!=='string'||value.trim().length<min||value.trim().length>max)error('Comprueba la longitud de los campos.');
   return value.trim();
 };
-const configFields=['version','model','launcher','resolution','quality','fps','tdp','vram','scaling','frameGeneration','power','driver','stability','issues','notes'];
+const configFields=['version','model','launcher','resolution','quality','fps','low1','tdp','vram','temperature','duration','scaling','frameGeneration','power','driver','stability','issues','notes'];
+// Structural checks only: a well-formed submission is not an independently verified measurement.
+function benchmarkNumber(v,min,max){const text=String(v??'').trim();if(!/^\d{1,3}(?:[.,]\d{1,2})?$/.test(text))return null;const n=Number(text.replace(',','.'));return Number.isFinite(n)&&n>=min&&n<=max?n:null;}
+function benchmarkDetails(config,fps){const low=benchmarkNumber(config.low1,1,360),temp=benchmarkNumber(config.temperature,0,110),duration=benchmarkNumber(config.duration,1,600);return {low1:low!==null&&low<=fps?low:null,temperature:temp,duration,completeness:config.model&&config.resolution&&config.quality&&config.tdp&&config.power&&config.frameGeneration&&duration!==null?'structured':'partial'};}
 const reasons=['spam','insultos','acoso','ilegal','datos personales','enlaces peligrosos','fuera de temática'];
 const statuses=['public','pending','hidden','deleted'];
 const limit=20;
@@ -770,7 +773,7 @@ async function route(request,env){
       if(!Number.isFinite(fps)||fps<1||fps>360||!config.model||!config.resolution)continue;
       const safe={};
       for(const field of ['model','resolution','quality','tdp','vram','scaling','frameGeneration','power','version','driver'])if(typeof config[field]==='string')safe[field]=config[field].slice(0,100);
-      rows.push({id:item.id,created:item.created,fps,...safe});
+      rows.push({id:item.id,created:item.created,fps,...safe,...benchmarkDetails(config,fps),verification:'self-reported'});
       if(rows.length>=20)break;
     }
     return json({game,rows},200,{'Access-Control-Allow-Origin':'https://ally-lab.pages.dev'});
@@ -866,6 +869,13 @@ async function route(request,env){
     const tags=(Array.isArray(data.tags)?data.tags:[]).slice(0,5).map(v=>field(v,24,1));
     const config=data.config?Object.fromEntries(configFields.flatMap(key=>typeof data.config[key]==='string'&&data.config[key].trim()?[[key,field(data.config[key],500)]]:[])):null;
     if(config&&(!config.model||!config.resolution))error('Indica modelo y resolución.');
+    if(config&&(config.low1||config.temperature||config.duration)){
+      const fps=benchmarkNumber(String(config.fps||'').replace(/\s*fps$/i,''),1,360);
+      if(fps===null)error('Indica FPS medios numéricos entre 1 y 360.');
+      if(config.low1&&(benchmarkNumber(config.low1,1,360)===null||benchmarkNumber(config.low1,1,360)>fps))error('El 1% low debe ser numérico y no superar los FPS medios.');
+      if(config.temperature&&benchmarkNumber(config.temperature,0,110)===null)error('La temperatura debe estar entre 0 y 110 °C.');
+      if(config.duration&&benchmarkNumber(config.duration,1,600)===null)error('La duración debe estar entre 1 y 600 minutos.');
+    }
     if(debate){
       const existing=await first("SELECT id,status,owner FROM posts WHERE debate=1 AND game=? AND status NOT IN ('deleted','hidden')",game);
       if(existing){
