@@ -6,7 +6,7 @@ const lab='https://ally-lab.pages.dev/';
 const gameLink=id=>lab+'#juego/'+encodeURIComponent(id);
 const modal=$('#modal'), content=$('#modal-body'), status=$('#status'), form=$('#filters');
 const reasons=['spam','insultos','acoso','ilegal','datos personales','enlaces peligrosos','fuera de temática'];
-const labels={version:'Versión del juego',model:'Modelo de ROG Ally',launcher:'Launcher o emulador',resolution:'Resolución',quality:'Calidad',fps:'FPS medios observados',tdp:'TDP',vram:'VRAM',scaling:'Reescalado',frameGeneration:'Frame Generation',power:'Corriente o batería',driver:'Controlador gráfico',stability:'Estabilidad',issues:'Problemas',notes:'Observaciones'};
+const labels={version:'Versión del juego',model:'Modelo de ROG Ally',launcher:'Launcher o emulador',resolution:'Resolución',quality:'Calidad',fps:'FPS medios observados',low1:'1% lows (FPS)',temperature:'Temperatura (°C)',duration:'Duración de la prueba (min)',tdp:'TDP',vram:'VRAM',scaling:'Reescalado',frameGeneration:'Frame Generation',power:'Corriente o batería',driver:'Controlador gráfico',stability:'Estabilidad',issues:'Problemas',notes:'Observaciones'};
 let meta, turnstileScript, generation=0;
 function el(tag,text,parent){
   const node=document.createElement(tag);
@@ -540,6 +540,7 @@ async function showProfile(){
   el('p','Miembro desde '+new Date(data.profile.created*1000).toLocaleDateString('es-ES'),content);
   el('p',data.counts.posts+' publicaciones · '+data.counts.comments+' comentarios · '+data.counts.votes+' votos',content);
   button(content,'Ver mi perfil público',()=>showMember(data.profile.username));
+  button(content,'Publicaciones guardadas',showSavedPosts);
   button(content,'Personalizar perfil',editPublicProfile).className='primary';
   el('h3','Privacidad de mi estado',content);
   const presence=el('p',data.presenceSharing===1?'Tu estado en línea está visible.':'Tu estado en línea está oculto.',content);
@@ -672,7 +673,7 @@ function editor({post,debate=false,shared=false,comment,replyTo}={}){
   const f=el('form',undefined,content);f.className='stack';
   const isComment=comment||replyTo;
   if(!isComment){
-    input(f,'Título','title',{max:150,required:true,value:post?.title||(debate?(params.get('title')||game):'')});
+    input(f,'Título','title',{max:150,required:true,value:post?.title||((debate||shared)?((shared?'Prueba de rendimiento: ':'')+(params.get('title')||game)).slice(0,150):'')});
     if(!post){
       select(f,'Categoría','category',meta.categories.map(c=>[c.id,c.name])).value=String(shared?4:debate?2:meta.categories[0]?.id||'');
       input(f,'Identificador del juego (opcional)','game',{max:150,value:game}).readOnly=debate;
@@ -683,7 +684,7 @@ function editor({post,debate=false,shared=false,comment,replyTo}={}){
       for(const [key,label] of Object.entries(labels))input(sharedBox,label,'cfg-'+key,{max:500,value:shared?params.get(key)?.slice(0,500):''});
     }
   }
-  const body=input(f,'Contenido','body',{max:isComment?2000:5000,multiline:true,required:false,value:post?.body||comment?.body});
+  const body=input(f,'Contenido','body',{max:isComment?2000:5000,multiline:true,required:false,value:post?.body||comment?.body||(shared&&params.get('benchmark')==='1'?'Prueba de rendimiento aportada por la comunidad. Datos observados por el usuario; no verificados independientemente.':'')});
   el('small','Formato básico con **negrita**, código y enlaces Markdown HTTPS.',f);
   stickerPicker(f,body);
   const attachments=photoEditor(f,comment||post,isComment?'comment':'post');
@@ -896,6 +897,11 @@ function renderRecentComments(parent,post){
     }
   }
 }
+// Bookmarks are public post IDs only, saved locally, never private messages.
+const savedPostKey='ally-community:saved-public-posts';
+function savedPosts(){try{const v=JSON.parse(localStorage.getItem(savedPostKey)||'[]');return Array.isArray(v)?v.filter(x=>Number.isSafeInteger(x.id)&&x.id>0&&typeof x.title==='string').slice(0,200):[];}catch{return [];}}
+function storePosts(rows){try{localStorage.setItem(savedPostKey,JSON.stringify(rows.slice(0,200)));}catch{throw Error('No se pudo guardar en este dispositivo.');}}
+function showSavedPosts(){open('Publicaciones guardadas');el('p','Guardadas en este navegador o aplicación. No se sincronizan entre dispositivos.',content);const list=el('div',undefined,content);function draw(){list.replaceChildren();const rows=savedPosts();if(!rows.length)el('p','Aún no has guardado publicaciones.',list);for(const row of rows){const line=el('div',undefined,list);line.className='actions';link(line,row.title,'/?post='+row.id);button(line,'Quitar',()=>{storePosts(savedPosts().filter(x=>x.id!==row.id));draw();});}}draw();button(content,'Borrar guardadas',()=>{if(confirm('¿Borrar las publicaciones guardadas en este dispositivo?')){storePosts([]);draw();}});}
 function card(parent,item,detail=false){
   const article=el('article',undefined,parent);article.className='card'+(detail?' post-detail':' post-card');
   const info=el('div',undefined,article);
@@ -923,6 +929,7 @@ function card(parent,item,detail=false){
   const views=el('span','👁 '+visitLabel(item.views),metrics);views.className='post-view-count';
   views.title='Visitas únicas aproximadas; un perfil o navegador se cuenta una vez';
   votes(info,item,'post');
+  if(item.status!=='pending'&&Number.isSafeInteger(item.id)&&item.id>0){const saved=button(info,'Guardar publicación',()=>{const rows=savedPosts(),exists=rows.some(x=>x.id===item.id);storePosts(exists?rows.filter(x=>x.id!==item.id):[{id:item.id,title:String(item.title).slice(0,150)},...rows]);paint();});function paint(){const yes=savedPosts().some(x=>x.id===item.id);saved.textContent=yes?'★ Guardada':'☆ Guardar';saved.setAttribute('aria-pressed',String(yes));}paint();}
   if(!detail){
     renderRecentComments(info,item);
     const open=link(info,'Abrir publicación','/?post='+item.id);
@@ -1035,6 +1042,7 @@ function paintNoticeCount(){
   const node=$('#notices');if(!node)return;
   let badge=node.querySelector('.admin-unread');
   const count=adminNoticeCount+socialNoticeCount+normalNoticeCount;
+  try{const task=count>0?navigator.setAppBadge?.(count):navigator.clearAppBadge?.();task?.catch(()=>{});}catch{}
   if(count<=0){badge?.remove();node.setAttribute('aria-label','Notificaciones');return;}
   if(!badge){badge=el('span',undefined,node);badge.className='admin-unread';badge.setAttribute('aria-hidden','true');}
   badge.textContent=count>99?'99+':String(count);
@@ -1180,6 +1188,7 @@ async function init(){
   form.elements.q.value=(params.get('q')||'').slice(0,100);
   if(['recent','popular','trend','comments','views'].includes(params.get('sort')))form.elements.sort.value=params.get('sort');
   $('#create').onclick=()=>attempt(()=>session(()=>editor()));
+  const savedLink=button($('#create').parentElement,'Guardadas',showSavedPosts);savedLink.className='ui-button quiet';
   $('#notices').onclick=()=>attempt(showNoticeInbox);
   $('#friends').onclick=()=>attempt(()=>openFriends());
   setInterval(()=>{if(!document.hidden&&activeView(chatView))void chatView.refreshChat?.();},5000);
