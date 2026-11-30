@@ -83,14 +83,29 @@ async function body(request,maxBytes=24576){
   }catch{error('Datos no válidos.');}
 }
 
-async function verifyTurnstile(env,request,response){
+async function verifiedLabProxy(request,env){
+  const signature=request.headers.get('X-Ally-Proxy-Signature');
+  if(!signature)return null;
+  const stamp=request.headers.get('X-Ally-Proxy-Time')||'',ip=request.headers.get('X-Ally-Proxy-IP')||'';
+  if(!env.ALLY_FORUM_PROXY_SECRET||!/^\d{10}$/.test(stamp)||Math.abs(Math.floor(Date.now()/1000)-Number(stamp))>60||!/^[a-f0-9:.]{3,45}$/i.test(ip)||!/^[a-f0-9]{64}$/.test(signature))
+    error('Solicitud de integración no válida.',403);
+  const url=new URL(request.url);
+  if(url.hostname!=='ally-community-foro.pages.dev')error('Origen de integración no válido.',403);
+  const bytes=new TextEncoder(),key=await crypto.subtle.importKey('raw',bytes.encode(env.ALLY_FORUM_PROXY_SECRET),{name:'HMAC',hash:'SHA-256'},false,['verify']);
+  const sig=Uint8Array.from(signature.match(/../g),v=>parseInt(v,16));
+  const signed=[request.method,url.pathname+url.search,stamp,ip].join('\n');
+  if(!await crypto.subtle.verify('HMAC',key,sig,bytes.encode(signed)))error('Firma de integración no válida.',403);
+  return {ip,hostname:'ally-lab.pages.dev'};
+}
+
+async function verifyTurnstile(env,request,response,expectedHostname=new URL(request.url).hostname){
   if(!env.TURNSTILE_SECRET||!env.TURNSTILE_SITE_KEY)error('La participación aún no está habilitada.',503);
   const result=await fetch('https://challenges.cloudflare.com/turnstile/v0/siteverify',{
     method:'POST',body:new URLSearchParams({secret:env.TURNSTILE_SECRET,response:field(response,2048,1)}),
     signal:AbortSignal.timeout(5000)
   });
   const verdict=await result.json();
-  if(!verdict.success||verdict.hostname!==new URL(request.url).hostname||verdict.action!=='community_session')
+  if(!verdict.success||verdict.hostname!==expectedHostname||verdict.action!=='community_session')
     error('Repite la verificación de seguridad.',403);
 }
 
@@ -121,6 +136,7 @@ async function route(request,env){
   const [resource,id,action]=path, method=request.method;
   if(path.length>3||action&&resource==='admin')error('Ruta no encontrada.',404);
   // Solo operaciones con bearer opaco; nunca autenticar el canje con cookies del foro.
+  const proxy=await verifiedLabProxy(request,env);
   const sourceOrigin=request.headers.get('Origin');
   const labServer=resource==='lab-link'&&!action&&method==='POST'&&(!sourceOrigin||sourceOrigin==='https://ally-lab.pages.dev')&&['redeem','state','favorite','merge','logout'].includes(id);
   if(method!=='GET'&&(method!=='POST'||(!labServer&&request.headers.get('Origin')!==url.origin)))error('Origen o método no autorizado.',403);
@@ -374,7 +390,7 @@ async function route(request,env){
     if(!seen){
       // La IP solo participa en una cuota temporal de seguridad, nunca en
       // el identificador de visita ni en la tabla post_views.
-      const ip=request.headers.get('CF-Connecting-IP');
+      const ip=proxy?.ip||request.headers.get('CF-Connecting-IP');
       if(!ip||!env.RATE_SECRET||env.RATE_SECRET.length<32)error('Contador temporalmente no disponible.',503);
       const hour=Math.floor(timestamp/3600);
       const encoder=new TextEncoder();
@@ -617,7 +633,7 @@ async function route(request,env){
       const accessKey=field(data.key,64,64).toLowerCase();
       if(!/^[a-zA-Z0-9_]{3,20}$/.test(username)||!/^[a-f0-9]{64}$/.test(accessKey))
         error('Usuario o clave de acceso incorrectos.',401);
-      const ip=request.headers.get('CF-Connecting-IP');
+      const ip=proxy?.ip||request.headers.get('CF-Connecting-IP');
       if(!ip||!env.RATE_SECRET||env.RATE_SECRET.length<32)error('El acceso no está disponible temporalmente.',503);
       const encoder=new TextEncoder();
       const signer=await crypto.subtle.importKey('raw',encoder.encode(env.RATE_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']);
@@ -689,14 +705,14 @@ async function route(request,env){
   if(resource==='session'&&method==='POST'){
     if(who)return json({ok:true});
     const data=await body(request);
-    const ip=request.headers.get('CF-Connecting-IP');
+    const ip=proxy?.ip||request.headers.get('CF-Connecting-IP');
     if(!ip||!env.RATE_SECRET||env.RATE_SECRET.length<32)error('La participación aún no está habilitada.',503);
     const encoder=new TextEncoder();
     const keyMaterial=await crypto.subtle.importKey('raw',encoder.encode(env.RATE_SECRET),{name:'HMAC',hash:'SHA-256'},false,['sign']);
     const fingerprint=await crypto.subtle.sign('HMAC',keyMaterial,encoder.encode(Math.floor(timestamp/3600)+':'+ip));
     const bucket=Array.from(new Uint8Array(fingerprint),v=>v.toString(16).padStart(2,'0')).join('');
     await throttle('s:'+bucket,12,3600);
-    await verifyTurnstile(env,request,data.token);
+    await verifyTurnstile(env,request,data.token,proxy?.hostname||new URL(request.url).hostname);
     if(Math.random()<0.03)await run('DELETE FROM rate WHERE rowid IN (SELECT rowid FROM rate WHERE expires<? LIMIT 100)',timestamp);
     const key=token();
     await run('INSERT INTO sessions(id,expires) VALUES(?,?)',await digest(key),timestamp+15552000);
